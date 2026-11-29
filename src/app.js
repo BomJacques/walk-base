@@ -1,7 +1,6 @@
 // Walk Base: an adjustable 3D walk to trace over. Original figure, runs entirely on this device.
 import { DEFAULTS, cycleFrames, cycleTravel, foot, sideGait, gaitSummary, supportStats } from './rig.js';
-import { cleanSit, SEATS, POSTURES, FEET, HANDS, sitClip, seatHeightOf } from './sitting.js';
-import { cleanIdle, idleLayer, applyLayer, IDLE_STYLES, FIDGETS, STANCES } from './idle.js';
+import { idleParams, IDLE_CYCLE } from './idle.js';
 import { CADENCE, targetOfParam, targetOfChannel, parseTarget, hasLanes, unmuted, paramsAt, motionAt, integrate, Recorder, laneValue, replaceSpan, thinPoints } from './automation.js';
 import { clipsFor, clipsForFigure, applyClip, CLIP_GROUPS, groupOfClip } from './clips.js';
 import { LaneEditor, copySpan, pasteSpan, shiftLane, loopSpan, mirrorTarget } from './lanes.js';
@@ -42,7 +41,7 @@ import { turned, snapTurn, spin, holdPoint } from './viewrot.js';
 import { PROP, setProp, loadProp, FALLOFFS } from './proportional.js';
 import { canBend, attachTargets, targetKey, newItem, cloneItem, mirroredItem, itemFrame, toLocal, nearestEdgeT, edgePoint, anchorLocal, hitItem, pickHandle, imageInfo, registerImage, imageUrls, KINDS, freshId } from './attach.js';
 import { menuButton, closeMenus, menuOwner, openMenuAt } from './menu.js';
-import { bodyFromRig, bodyChannels, neutralPose, liveOf, PHYS_CHANNELS, standingParams, bodyDims } from './physpose.js';
+import { bodyFromRig, bodyChannels, neutralPose, liveOf, PHYS_CHANNELS, } from './physpose.js';
 import { stepBody as bodyStep, PT as BPT, pointsOf as bodyPoints, dragStart as bodyDragStart, dragMove as bodyDragMove, dragEnd as bodyDragEnd, release as bodyRelease, shove as bodyShove, jostle as bodyJostle } from './body.js';
 
 const KEY = 'walkbase.v2';
@@ -72,7 +71,7 @@ const S = {
   // The scene: other figures with walks of their own, and scenery. sceneSel is the one being edited.
   scene: { actors: [], props: [] }, sceneSel: null,
   // Physics: the settings of the body simulation, and the values it is writing to the figure right now (physLive, never saved).
-  phys: { on: false, gravity: 1, drag: 0.15, strength: 0.8, limbs: 0.3, balance: 0.8, friction: 0.6, bounce: 0.1, ragdoll: false, keep: 'stay', holds: [] }, physLive: null, idle: cleanIdle(null), sit: cleanSit(null),
+  phys: { on: false, gravity: 1, drag: 0.15, strength: 0.8, limbs: 0.3, balance: 0.8, friction: 0.6, bounce: 0.1, ragdoll: false, keep: 'stay', holds: [] }, physLive: null, idleOn: false, walkSet: null, idleSets: {},
   // The file: its name, the state when it was last saved (to tell what has changed since), and the clipboard for Copy and Paste.
   fileName: 'walk-settings', savedState: null, everSaved: false, clipboard: null,
 };
@@ -97,7 +96,10 @@ function perfData() {
   return { ...perfCache, lanes: unmuted(S.lanes), live: Object.keys(live).length ? live : null };
 }
 /** The parameters every drawing and export reads: gait, proportions and the motion you have changed. */
-const P = () => ({ ...S.p, proportions: S.r, motion: S.motion, attach: S.source === 'sampled' ? [] : (S.attach[figKey()] || []), design: S.source === 'sampled' ? null : (S.design[figKey()] || null), speech: S.source === 'sampled' ? null : S.speech, scene: S.source === 'sampled' ? null : S.scene, perf: S.source === 'sampled' ? null : perfData(), sampled: S.source === 'sampled' ? sampledSummary() : null });
+const P = () => { const q = ({ ...S.p, proportions: S.r, motion: S.motion, attach: S.source === 'sampled' ? [] : (S.attach[figKey()] || []), design: S.source === 'sampled' ? null : (S.design[figKey()] || null), speech: S.source === 'sampled' ? null : S.speech, scene: S.source === 'sampled' ? null : S.scene, perf: S.source === 'sampled' ? null : perfData(), sampled: S.source === 'sampled' ? sampledSummary() : null }); return idleActive() ? idleParams(q) : q; };
+/** Idle is for the two-legged people (the human, the rubber hose person, the robot, the alien), on the 3D walk. */
+const canIdle = () => S.p.rig === 'human' && S.source !== 'sampled';
+const idleActive = () => Boolean(S.idleOn) && canIdle();
 
 // ---------- small DOM helper ----------
 function h(tag, attrs = {}, ...kids) {
@@ -120,7 +122,7 @@ const hist = new History({ gap: 250 });
 let restoring = false;
 const snapState = () => JSON.stringify({
   p: S.p, s: Object.fromEntries(Object.entries(S.s).filter(([k]) => !/^cam|^autoOrbit/.test(k))), x: S.x, r: S.r, motion: S.motion, lanes: S.lanes,
-  perfLen: S.perfLen, bank: S.bank, perfs: S.perfs, attach: S.attach, preset: S.preset, speech: S.speech, scene: S.scene, design: S.design, phys: { ...S.phys, on: false }, idle: S.idle, sit: S.sit,
+  perfLen: S.perfLen, bank: S.bank, perfs: S.perfs, attach: S.attach, preset: S.preset, speech: S.speech, scene: S.scene, design: S.design, phys: { ...S.phys, on: false }, idleOn: S.idleOn, walkSet: S.walkSet, idleSets: S.idleSets,
 });
 function refreshHistory() {
   refreshSaveState();
@@ -158,7 +160,7 @@ function save() {
   if (!restoring) { hist.record(snapState()); refreshHistory(); }
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(KEY, JSON.stringify({ p: S.p, s: S.s, x: S.x, r: S.r, motion: S.motion, lanes: S.lanes, perfLen: S.perfLen, bank: S.bank, perfs: S.perfs, attach: S.attach, preset: S.preset, speech: S.speech, scene: S.scene, mood: MOOD, pads: BANKS, design: S.design, phys: { ...S.phys, on: false }, idle: S.idle, sit: S.sit, sampler: samplerSettings() })); } catch { setMessage('Settings could not be saved in this browser. Use Save settings to keep a copy.'); }
+    try { localStorage.setItem(KEY, JSON.stringify({ p: S.p, s: S.s, x: S.x, r: S.r, motion: S.motion, lanes: S.lanes, perfLen: S.perfLen, bank: S.bank, perfs: S.perfs, attach: S.attach, preset: S.preset, speech: S.speech, scene: S.scene, mood: MOOD, pads: BANKS, design: S.design, phys: { ...S.phys, on: false }, idleOn: S.idleOn, walkSet: S.walkSet, idleSets: S.idleSets, sampler: samplerSettings() })); } catch { setMessage('Settings could not be saved in this browser. Use Save settings to keep a copy.'); }
   }, 250);
 }
 const clampTo = (c, v) => {
@@ -209,7 +211,8 @@ function adopt(raw) {
   S.scene = cleanScene(raw.scene, FIGS, DEFAULTS); if (!S.scene.actors.some((a) => a.id === S.sceneSel) && !S.scene.props.some((q) => q.id === S.sceneSel)) S.sceneSel = null;
   S.speech = cleanSpeech(raw.speech); S.mouthPreview = null; if (S.speech) { S.speechDraft = S.speech.text; S.speechStart = S.speech.start; S.speechSpeed = S.speech.speed; }
   S.lanes = cleanLanes(raw.lanes); S.perfLen = Number.isFinite(Number(raw.perfLen)) ? Math.min(MAX_FRAMES, Math.max(0, Math.round(Number(raw.perfLen)))) : 0; S.ver++;
-  S.idle = cleanIdle(raw.idle); S.sit = cleanSit(raw.sit);
+  S.walkSet = cleanSet(raw.walkSet); S.idleOn = raw.idleOn === true && Boolean(S.walkSet);
+  S.idleSets = Object.fromEntries(FIGS.map((f) => [f, cleanSet(raw.idleSets?.[f])]).filter(([, v]) => v));
   Object.assign(S.phys, cleanPhysState(raw.phys), { on: S.phys.on }); PH.dirty = true; // in place, so the panel's sliders keep pointing at it
   adoptSampler(raw.sampler);
   if (raw.preset) S.preset = raw.preset;
@@ -1128,6 +1131,7 @@ function setRig(rig) { setFigure(rig === 'human' ? 'human' : rig === 'dog' ? 'do
 /** Switches figure. Each keeps its own attachments, saved performances and automation; a species also brings its own bones, so it starts from its first preset. */
 function setFigure(fig) {
   if (!FIGS.includes(fig) || fig === figKey()) return;
+  leaveIdle(); // each figure's idle is kept with it; the walk is what travels to the next
   if (PADRUN) padFinish(true);
   if (MOOD.base) { Object.assign(S.p, Object.fromEntries(Object.entries(MOOD.base).filter(([k]) => typeof S.p[k] === 'number'))); } MOOD.x = 0.5; MOOD.y = 0.5; MOOD.base = null; // the figure leaves with its own walk, not the mood
   { const d = newMood().corners; for (const c of CORNERS) if (MOOD.corners[c].kind !== 'mood') MOOD.corners[c] = d[c]; MOOD.skip = []; } // a corner holding another figure's walk means nothing to this one
@@ -1199,7 +1203,7 @@ function buildStrip() {
     host.dataset.perf = '1';
     requestAnimationFrame(() => host.querySelectorAll('.cell').forEach((cell) => { const f = Number(cell.dataset.cell); setKeyLabel(cell, f, f % n === 0 ? `c${f / n + 1}` : ''); }));
   } else delete host.dataset.perf;
-  if (!sampled && !perf) import('./rig.js').then(({ keyPhases }) => {
+  if (!sampled && !perf && !idleActive()) import('./rig.js').then(({ keyPhases }) => {
     for (const k of keyPhases(S.p)) {
       for (const off of [0, 0.5]) {
         const u = (k.u + off) % 1;
@@ -1517,112 +1521,38 @@ function physicsSection() {
   return host;
 }
 
-// ---------- idle: breathing, weight shifts, looking about, fidgets, sitting ----------
-const idleOk = () => S.p.rig === 'human' && S.source !== 'sampled';
-/** The figure's standing hip height and bone lengths, for working out a seated pose that fits it. */
-function standFor() { const pp = physParams(); const d = bodyDims(pp, {}); return { hip: neutralPose(standingParams(pp), {}, 0).pelvis[1], l1: d.l1, l2: d.l2 }; }
-const boxTop = (id) => { const q = (S.scene?.props || []).find((x) => x.id === id); return q ? (q.y || 0) + q.h : null; };
-const sitClipNow = () => sitClip(S.sit, standFor(), seatHeightOf(S.sit, boxTop));
-const idleClip = (id) => (id === 'sit' && idleOk() ? sitClipNow() : clipsForFigure(figKey()).find((c) => c.id === id) || null);
-/** Puts the lanes back as they were before the idle was built. */
-function clearIdleLanes() {
-  const sp = S.idle.span; const base = S.idle.base;
-  if (sp && base) { S.lanes = jclone(base.lanes); S.perfLen = base.perfLen; }
-  S.idle.span = null; S.idle.base = null;
+// ---------- idle: one button that overrides the walk ----------
+// While Idle is on the figure has its own copy of the settings (walk settings, part curves, lanes and length), kept apart from the walk's: shape the idle with the ordinary controls,
+// and turning it off puts the walk back exactly as it was. Body proportions belong to the character and are shared. The idle's motion itself is in idle.js.
+const grabSet = () => jclone({ p: S.p, motion: S.motion, lanes: S.lanes, perfLen: S.perfLen, preset: S.preset });
+/** A saved set made safe: every setting in range, the curves and lanes cleaned. null if there is none. */
+function cleanSet(raw) {
+  if (!raw || typeof raw !== 'object' || !raw.p || typeof raw.p !== 'object') return null;
+  const p = { ...DEFAULTS, ...S.p }; for (const c of CONTROLS) if (c.scope === 'p' && c.id in raw.p) p[c.id] = clampTo(c, raw.p[c.id]);
+  return { p, motion: cleanMotion(raw.motion), lanes: cleanLanes(raw.lanes), perfLen: Math.min(MAX_FRAMES, Math.max(0, Math.round(finite(raw.perfLen)))), preset: typeof raw.preset === 'string' ? raw.preset.slice(0, 40) : 'Custom' };
 }
-/**
- * Builds the idle from the playhead: a stop if it is walking, a sit if it is to be seated, then the idle layer (breathing, weight shifts, looking about, the arms held as chosen) added over the lanes,
- * with the chosen fidgets dropped in at random moments, and a stand up at the end if asked. Building again starts from the lanes as they were before.
- */
-function buildIdle() {
-  if (!idleOk()) return;
-  const again = S.idle.span ? S.idle.span[0] : null; // building again keeps to the same place; Clear idle first to build somewhere else
-  if (S.idle.span) clearIdleLanes();
-  const s = S.idle; const fps = Math.max(1, S.p.fps); const start0 = again ?? Math.max(0, S.frame); let cursor = start0;
-  const base = { lanes: jclone(S.lanes), perfLen: S.perfLen }; let lanes = S.lanes;
-  const put = (clip, at) => { lanes = applyClip(lanes, clip, S.p, at, clip.frames, 1); return at + clip.frames; };
-  const walking = laneValue(lanes[CADENCE], cursor, 1) > 0.15 && S.p.stepLength > 0.05;
-  if (s.stopFirst && walking) { const c = idleClip('stop'); if (c) cursor = put(c, cursor); }
-  const seated = s.pose === 'sitting';
-  if (seated) { const c = idleClip('sit'); if (c) cursor = put(c, cursor); }
-  const N = Math.max(fps, Math.min(MAX_FRAMES - cursor - 200, Math.round(s.seconds * fps)));
-  const fids = s.fidgets.filter((id) => idleClip(id) && (!seated || ['nod', 'shake', 'look'].includes(id))); // a seated figure only moves its head: the other fidgets are made standing up
-  const { layer, fidgets } = idleLayer({ ...s, fidgets: fids }, fps, N, (id) => idleClip(id)?.frames ?? 48);
-  for (const q of fidgets) lanes = applyClip(lanes, idleClip(q.id), S.p, cursor + q.start, q.frames, 1);
-  lanes = applyLayer(lanes, layer, cursor, rangeOfTarget);
-  let end = cursor + N;
-  if (seated && s.standAtEnd) { const c = idleClip('standup'); if (c) end = put(c, end); }
-  S.lanes = lanes; S.idle.base = base; S.idle.span = [start0, end];
-  S.perfLen = Math.min(MAX_FRAMES, Math.max(S.perfLen, end + Math.max(2, Math.round(S.p.cycleFrames)) * 2));
-  S.ver++; markCustom(); S.frame = Math.min(start0, S.perfLen - 1); buildStrip(); renderPanel(); render(); save();
-  setMessage(`Idle built from frame ${start0 + 1} to ${end + 1}: ${fidgets.length} fidget${fidgets.length === 1 ? '' : 's'}. Play it, or build again for a different one.`);
+function useSet(set) {
+  const c = jclone(set); S.p = { ...c.p, rig: S.p.rig, model: S.p.model, dogSpecies: S.p.dogSpecies }; S.motion = c.motion; S.lanes = c.lanes; S.perfLen = c.perfLen; S.preset = c.preset;
 }
-function clearIdle() {
-  if (!S.idle.span) return;
-  clearIdleLanes(); S.ver++; buildStrip(); renderPanel(); render(); save(); setMessage('The idle is taken off. The timeline is as it was before it was built.');
+/** Puts the walk back. The idle as it stands is kept for this figure. */
+function leaveIdle() { if (!S.idleOn) return; S.idleSets[figKey()] = grabSet(); if (S.walkSet) useSet(S.walkSet); S.walkSet = null; S.idleOn = false; }
+function toggleIdle() {
+  if (!S.idleOn && !canIdle()) { setMessage('Idle works on the person (the human, the rubber hose person, the robot and the alien), on the 3D walk.'); return; }
+  pause(); closeEditor(true); setArmed(false); if (PADRUN) padFinish(true);
+  if (S.idleOn) { leaveIdle(); setMessage('Back to the walk, as you left it.'); }
+  else {
+    if (MOOD.base) Object.assign(S.p, Object.fromEntries(Object.entries(MOOD.base).filter(([k]) => typeof S.p[k] === 'number'))); MOOD.x = 0.5; MOOD.y = 0.5; MOOD.base = null;
+    const walk = grabSet(); const kept = S.idleSets[figKey()]; S.walkSet = walk; S.idleOn = true;
+    useSet(kept || { ...walk, p: { ...walk.p, cycleFrames: IDLE_CYCLE }, lanes: {}, perfLen: 0 });
+    setMessage('Idle is on. Shape it with the controls on the Body tab and the others; the walk is kept as it was.');
+  }
+  S.frame = 0; S.ver++; buildStrip(); renderPanel(); render(); save();
 }
-/** The Sitting section of the Body tab: where to sit and how, then Sit down and Stand up at the playhead. */
-function sittingSection() {
-  const host = h('div', { class: 'sitting' }); const st = S.sit; const boxes = (S.scene?.props || []).filter((q) => q.kind === 'box' || q.kind === 'cylinder');
-  const redo = () => { save(); renderPanel(); };
-  const chip = (label, on, fn, tid) => h('button', { type: 'button', class: 'pchip', 'aria-pressed': String(on), testid: tid, onClick: fn }, label);
-  const slider = (label, key, lo, hi, step, tid, help, fmt = (v) => String(+v.toFixed(2))) => { const val = h('span', { class: 'mini-v' }, fmt(st[key])); return h('label', { class: 'mini', title: help }, h('span', { class: 'mini-l' }, label), h('input', { type: 'range', class: 'rng', min: lo, max: hi, step, value: st[key], testid: tid, 'aria-label': label, onInput: (e) => { st[key] = Number(e.target.value); if (key === 'seatHeight' && st.seat.startsWith('prop:')) st.seat = 'Custom'; val.textContent = fmt(st[key]); save(); } }), val); };
-  const shown = seatHeightOf(st, boxTop);
-  host.append(h('section', { class: 'group' }, h('h3', null, 'Sitting'),
-    h('p', { class: 'hint' }, 'Choose where to sit and how, then Sit down: the figure leans forward and settles onto the seat, its legs and hips worked out from its own proportions. Stand up to rise. The Sit down movement in the Auto tab and the idle (sitting) use these settings.'),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Where to sit' }, [...Object.keys(SEATS).map((n) => chip(n, st.seat === n, () => { st.seat = n; if (n === 'Floor') st.seatHeight = SEATS.Floor; else if (st.seatHeight < 0.1) st.seatHeight = SEATS[n]; redo(); }, `sit-seat-${n.toLowerCase().replace(/\s+/g, '-')}`)), ...boxes.map((q) => chip(`On ${q.name || q.kind}`, st.seat === `prop:${q.id}`, () => { st.seat = `prop:${q.id}`; redo(); }, `sit-seat-prop-${q.id}`))]),
-    slider('Seat height', 'seatHeight', 0, 1.2, 0.01, 'sit-height', 'How high the seat is, in leg lengths (a chair seat is a little under half a leg length).'),
-    st.seat === 'Invisible chair' ? h('p', { class: 'hint' }, 'No chair is drawn: the figure sits on nothing at the seat height above, as if miming it. Add a box in the scene to sit on a real one.') : null,
-    st.seat.startsWith('prop:') ? h('p', { class: 'hint' }, `The seat is the top of the box in the scene (${shown.toFixed(2)} leg lengths up). Put the figure over it first.`) : null,
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Posture' }, Object.keys(POSTURES).map((n) => chip(n, st.posture === n, () => { st.posture = n; redo(); }, `sit-posture-${n.toLowerCase().replace(/\s+/g, '-')}`))),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Feet' }, Object.keys(FEET).map((n) => chip(n === 'Flat' ? 'Feet flat' : n, st.feet === n, () => { st.feet = n; redo(); }, `sit-feet-${n.toLowerCase().replace(/\s+/g, '-')}`))),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Hands' }, Object.keys(HANDS).map((n) => chip(n, st.hands === n, () => { st.hands = n; redo(); }, `sit-hands-${n.toLowerCase().replace(/\s+/g, '-')}`))),
-    slider('How long it takes', 'frames', 24, 200, 1, 'sit-frames', 'Frames to sit down.', (v) => `${Math.round(v)} frames`),
-    h('div', { class: 'btnrow' },
-      h('button', { type: 'button', class: 'btn primary', testid: 'sit-down', title: 'Add the sit at the playhead', onClick: () => { const c = sitClipNow(); addClip(c, S.frame, c.frames, 1); } }, 'Sit down'),
-      h('button', { type: 'button', class: 'btn', testid: 'sit-standup', title: 'Add a stand up at the playhead', onClick: () => { const c = clipsForFigure(figKey()).find((x) => x.id === 'standup'); if (c) addClip(c, S.frame, c.frames, 1); } }, 'Stand up'))));
-  return host;
-}
-function idleSection() {
-  const host = h('div', { class: 'idle' }); const id = S.idle;
-  if (!idleOk()) { host.append(h('section', { class: 'group' }, h('h3', null, 'Idle'), h('p', { class: 'hint' }, 'Idle works on the person (the human, the rubber hose person, the robot and the alien). Choose one in the Figure menu.'))); return host; }
-  const touched = () => { id.style = 'Custom'; save(); };
-  const slider = (label, key, lo, hi, step, tid, help, unit = '') => {
-    const val = h('span', { class: 'mini-v' }, String(+id[key].toFixed(2)) + unit);
-    return h('label', { class: 'mini', title: help }, h('span', { class: 'mini-l' }, label), h('input', { type: 'range', class: 'rng', min: lo, max: hi, step, value: id[key], testid: tid, 'aria-label': label, onInput: (e) => { id[key] = Number(e.target.value); val.textContent = String(+id[key].toFixed(2)) + unit; touched(); } }), val);
-  };
-  const seg = (items, cur, on, tp) => h('div', { class: 'seg', role: 'group' }, items.map(([v, label]) => h('button', { type: 'button', class: 'segbtn', 'aria-pressed': String(cur === v), testid: `${tp}-${v}`, onClick: () => on(v) }, label)));
-  const span = id.span;
-  host.append(h('section', { class: 'group' }, h('h3', null, 'Idle'),
-    h('p', { class: 'hint' }, 'What a person does when nothing is happening: breathing, shifting weight, looking about, fidgeting, standing or sitting. It is laid over the timeline from the playhead, on top of whatever is there, so it can follow a walk to a stop, a sit and a stand up. Pick a style, adjust, then Build idle.'),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Idle style' }, Object.keys(IDLE_STYLES).map((n) => h('button', { type: 'button', class: 'pchip', testid: `idle-style-${n.toLowerCase()}`, 'aria-pressed': String(id.style === n), onClick: () => { Object.assign(S.idle, IDLE_STYLES[n], { style: n }); save(); renderPanel(); } }, n))),
-    h('div', { class: 'btnrow' },
-      h('button', { type: 'button', class: 'btn primary', testid: 'idle-build', title: 'Lay the idle over the timeline from the playhead', onClick: buildIdle }, span ? 'Build it again' : 'Build idle'),
-      h('button', { type: 'button', class: 'btn', testid: 'idle-reseed', title: 'A different run of looks, shifts and fidgets from the same settings', onClick: () => { id.seed = 1 + Math.floor(Math.random() * 99999); save(); if (span) buildIdle(); else renderPanel(); } }, 'Shuffle'),
-      h('button', { type: 'button', class: 'btn', testid: 'idle-clear', disabled: !span, title: 'Take the idle off the timeline', onClick: clearIdle }, 'Clear idle')),
-    h('p', { class: 'hint', testid: 'idle-status' }, span ? `Built over frames ${span[0] + 1} to ${span[1] + 1}.` : `It will start at frame ${S.frame + 1}.`)));
-  host.append(h('section', { class: 'group' }, h('h3', null, 'Where'),
-    h('div', { class: 'btnrow' }, seg([['standing', 'Standing'], ['sitting', 'Sitting']], id.pose, (v) => { id.pose = v; touched(); renderPanel(); }, 'idle-pose')),
-    slider('Length', 'seconds', 2, 120, 1, 'idle-seconds', 'How long the idle lasts.', ' s'),
-    h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: id.stopFirst, testid: 'idle-stop', onChange: (e) => { id.stopFirst = e.target.checked; save(); } }), h('span', null, 'Walk to a stop first, if it is walking')),
-    id.pose === 'sitting' ? h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: id.standAtEnd, testid: 'idle-standup', onChange: (e) => { id.standAtEnd = e.target.checked; save(); } }), h('span', null, 'Stand up at the end')) : null,
-    id.pose === 'sitting' ? h('p', { class: 'hint' }, 'A seated figure breathes, shifts and looks about; of the fidgets it does the head ones (nod, shake, look).') : null));
-  host.append(h('section', { class: 'group' }, h('h3', null, 'Breathing, weight and looking'),
-    slider('Breathing', 'breathing', 0, 1, 0.01, 'idle-breathing', 'How far the chest and shoulders move with each breath.'),
-    slider('Breaths a minute', 'breathRate', 4, 40, 1, 'idle-breath-rate', 'Slow when calm or tired, quick when nervous.'),
-    slider('Weight shifting', 'shift', 0, 1, 0.01, 'idle-shift', 'How far the hips slide over one foot and the body leans to balance.'),
-    slider('Shift every', 'shiftEvery', 1, 40, 0.5, 'idle-shift-every', 'About how often the weight moves to the other foot, in seconds.', ' s'),
-    slider('Looking around', 'look', 0, 1, 0.01, 'idle-look', 'How much the head turns to look about.'),
-    slider('Look every', 'lookEvery', 0.5, 20, 0.5, 'idle-look-every', 'About how often it looks somewhere new, in seconds.', ' s'),
-    slider('How far it looks', 'lookRange', 0.1, 1.4, 0.05, 'idle-look-range', 'The widest turn of the head, in radians.')));
-  host.append(h('section', { class: 'group' }, h('h3', null, 'Fidgets'),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Fidgets' }, FIDGETS.map(([k, label]) => h('button', { type: 'button', class: 'pchip', testid: `idle-fidget-${k}`, 'aria-pressed': String(id.fidgets.includes(k)), onClick: () => { id.fidgets = id.fidgets.includes(k) ? id.fidgets.filter((x) => x !== k) : [...id.fidgets, k]; touched(); renderPanel(); } }, label))),
-    slider('Fidgets a minute', 'fidgetRate', 0, 12, 0.5, 'idle-fidget-rate', 'How many of the chosen fidgets happen in a minute, at random moments.'),
-    h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: id.tap, testid: 'idle-tap', onChange: (e) => { id.tap = e.target.checked; touched(); } }), h('span', null, 'Tap a foot now and then'))));
-  host.append(h('section', { class: 'group' }, h('h3', null, 'How the arms are held'),
-    h('div', { class: 'chips', role: 'group', 'aria-label': 'Arms' }, Object.keys(STANCES).map((n) => h('button', { type: 'button', class: 'pchip', testid: `idle-stance-${n.toLowerCase().replace(/\s+/g, '-')}`, 'aria-pressed': String(id.stance === n), onClick: () => { id.stance = n; touched(); renderPanel(); } }, n)))));
-  return host;
-}
+const IDLE_HIDES = new Set(['Stride', 'Bounce and weight', 'Feet', 'Terrain']); // the walk's own groups have no effect while the figure stands
+const idleBanner = () => h('section', { class: 'group', testid: 'idle-banner' }, h('h3', null, 'Idle is on'),
+  h('p', { class: 'hint' }, 'The figure stands and idles. Everything you change now (the Idle settings below, posture, arms, head, the part curves) shapes the idle only; the walk is kept as it was. Body proportions are the character’s and are shared.'),
+  h('div', { class: 'btnrow' }, h('button', { type: 'button', class: 'btn primary', testid: 'idle-back', onClick: toggleIdle }, 'Back to the walk')));
+function syncIdleButton() { const b = document.querySelector('[data-testid="idle-toggle"]'); if (!b) return; b.setAttribute('aria-pressed', String(idleActive())); b.disabled = !canIdle() && !S.idleOn; }
 
 // ---------- panel ----------
 /** A row's label is a button: tapping it shows or hides the help text under the row. */
@@ -1866,7 +1796,7 @@ function autoSection() {
     h('div', { class: 'btnrow' }, seg([['touch', 'Touch'], ['latch', 'Latch']], S.recMode, (m) => { S.recMode = m; rec.setMode(S.armed ? m : 'off'); renderPanel(); }, 'rec-mode'),
       h('button', { type: 'button', class: 'btn primary', testid: 'rec-arm', 'aria-pressed': String(S.armed), onClick: () => { setArmed(!S.armed); } }, S.armed ? 'Armed: press Play' : 'Arm recording'))));
 
-  const clips = clipsForFigure(figKey()).map((c) => (c.id === 'sit' && idleOk() ? sitClipNow() : c)); // Sit down follows the Sitting section of the Body tab
+  const clips = clipsForFigure(figKey());
   const clip = clips.find((c) => c.id === S.clip) || clips[0];
   const D = S.clipLen ?? clip.frames;
   host.append(h('section', { class: 'group' }, h('h3', null, 'Movements'),
@@ -2015,7 +1945,7 @@ function collapsible(host) {
     else sec.dataset.hue = String(hueIx++ % 6);
     const title = hd.textContent; const key = `${S.tab}:${title}`;
     // The rarely used groups start folded (proportions, hips and legs, left and right feet, onion skin, colours, names, target app); a choice you make is remembered.
-    const folded = LAYOUT.collapsed?.[key] ?? (!LAYOUT.expandAll && (/proportions$|^hips and legs$|^variety$|^ground$|^terrain$|^pads$|^direction$|^feet$|^eyebrows$|^mouth$|^moebius style$|^pictures$|^pivot around the figure$|^onion skin$|^colours$|^names$|^target app$|^sitting$|^where$|^breathing, weight and looking$|^fidgets$|^how the arms are held$/i.test(title) || ['Auto:Saved performances', 'Auto:Performance length', 'Auto:Record by hand'].includes(key)));
+    const folded = LAYOUT.collapsed?.[key] ?? (!LAYOUT.expandAll && (/proportions$|^hips and legs$|^variety$|^ground$|^terrain$|^pads$|^direction$|^feet$|^eyebrows$|^mouth$|^moebius style$|^pictures$|^pivot around the figure$|^onion skin$|^colours$|^names$|^target app$/i.test(title) || ['Auto:Saved performances', 'Auto:Performance length', 'Auto:Record by hand'].includes(key)));
     const body = h('div', { class: 'group-body' });
     while (hd.nextSibling) body.append(hd.nextSibling);
     sec.append(body); body.hidden = folded;
@@ -2066,11 +1996,10 @@ function renderPanel() {
   else if (S.tab === 'Sampler') host.append(samplerSection());
   else {
     if (S.tab === 'Speech') host.append(speechSection());
-    if (S.tab === 'Gait') { host.append(sceneSection()); host.append(moodSection()); host.append(padSection()); host.append(gaitChartSection()); }
-    const items = CONTROLS.filter((c) => c.tab === S.tab && shownFor(c, S.p.rig) && !wordsFor(figKey()).hides(c));
+    if (S.tab === 'Gait') { if (idleActive()) host.append(idleBanner()); else { host.append(sceneSection()); host.append(moodSection()); host.append(padSection()); host.append(gaitChartSection()); } }
+    const items = CONTROLS.filter((c) => c.tab === S.tab && shownFor(c, S.p.rig) && !wordsFor(figKey()).hides(c) && (c.tab !== 'Gait' || (c.group === 'Idle' ? idleActive() : !(idleActive() && IDLE_HIDES.has(c.group)))));
     for (const g of [...new Set(items.map((c) => c.group))]) host.append(h('section', { class: 'group', 'data-area': items.find((c) => c.group === g).area }, h('h3', null, wd(g)), g === 'Proportions' && S.p.rig === 'human' ? bodyShapeRow() : null, items.filter((c) => c.group === g).map(row)));
-    if (S.tab === 'Gait' && idleOk()) { const sh = sittingSection(); sh.querySelectorAll('section').forEach((s) => { s.dataset.area = 'Idle'; }); host.append(sh); }
-    if (S.tab === 'Gait' && idleOk()) { const ih = idleSection(); ih.querySelectorAll('section').forEach((s) => { s.dataset.area = 'Idle'; }); host.append(ih); } // the idle controls are movement controls: they sit under the walk and the body, on the Body tab
+    if (S.tab === 'Gait' && idleActive()) host.append(sceneSection()); // idling, the Idle settings come first and the scene after
     if (S.tab === 'View') host.append(viewExtras(), arcSection(), refSection());
     if (S.tab === 'Export') host.append(exportSection());
   }
@@ -2081,6 +2010,7 @@ function renderPanel() {
   document.querySelector('.tab[aria-selected="true"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
   setTimeout(refreshSparks, 0);
   physSync();
+  syncIdleButton();
 }
 
 // ---------- the design tab: each part's own look, skins, UV maps and sprite sheets ----------
@@ -2930,7 +2860,7 @@ function saveAs() {
   S.fileName = name; saveSettings();
 }
 function saveSettings() {
-  const blob = new Blob([JSON.stringify({ format: 'walk-base-settings', version: 2, name: S.fileName, preset: S.preset, p: S.p, s: S.s, x: S.x, r: S.r, motion: S.motion, lanes: S.lanes, perfLen: S.perfLen, attach: S.attach, speech: S.speech, scene: S.scene, mood: MOOD, pads: BANKS, design: S.design, phys: { ...S.phys, on: false }, idle: S.idle, sit: S.sit, images: usedImages() }, null, 1)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ format: 'walk-base-settings', version: 2, name: S.fileName, preset: S.preset, p: S.p, s: S.s, x: S.x, r: S.r, motion: S.motion, lanes: S.lanes, perfLen: S.perfLen, attach: S.attach, speech: S.speech, scene: S.scene, mood: MOOD, pads: BANKS, design: S.design, phys: { ...S.phys, on: false }, idleOn: S.idleOn, walkSet: S.walkSet, idleSets: S.idleSets, images: usedImages() }, null, 1)], { type: 'application/json' });
   deliver(blob, `${S.fileName}.json`).then(() => { S.savedState = snapState(); S.everSaved = true; refreshSaveState(); setMessage(`Saved ${S.fileName}.json.`); });
 }
 async function loadSettings(e) {
@@ -3245,6 +3175,7 @@ function build() {
       h('button', { type: 'button', class: 'btn ghost rec icon', id: 'rec', testid: 'rec', 'aria-pressed': 'false', 'aria-label': 'Record', title: 'Arm recording: moves you make while playing become automation', onClick: () => setArmed(!S.armed) }, icon('rec'), h('span', { class: 'sr' }, 'Rec')),
       h('label', { class: 'field' }, h('span', null, 'Frame'), h('input', { id: 'frameNum', type: 'number', class: 'num', inputmode: 'numeric', min: 1, value: 1, testid: 'frame-input', onChange: (e) => { pause(); setFrame(Number(e.target.value) - 1); } })),
       h('button', { type: 'button', class: 'btn ghost', testid: 'make-loop', title: 'Make a seamless loop: adjust the frames so the last frame leads straight back into the first', onClick: makeLoop }, icon('loop'), h('span', { class: 'lbl' }, 'Loop')),
+      h('button', { type: 'button', class: 'btn ghost idle-btn', testid: 'idle-toggle', 'aria-pressed': 'false', title: 'Idle: the figure stands and idles instead of walking. Shape it with the ordinary controls; press again for the walk', onClick: toggleIdle }, 'Idle'),
       menuButton({ label: 'Length', testid: 'length-menu', title: 'How long the playback runs: more cycles or a time. The walk keeps its speed', items: lengthItems }),
       h('span', { class: 'tc', id: 'tc', 'aria-hidden': 'true' })),
     h('div', { id: 'strip', class: 'strip', role: 'group', 'aria-label': 'Frames in the cycle' }));
@@ -3554,6 +3485,7 @@ function setSource(src) {
     const sel = document.getElementById('source'); if (sel) sel.value = 'walk';
     S.tab = 'Sampler'; renderPanel(); return;
   }
+  if (src === 'sampled') leaveIdle();
   S.source = src; S.frame = 0; closeEditor(true); S.sel = null;
   document.body.classList.toggle('sampled', src === 'sampled');
   const sel = document.getElementById('source'); if (sel) sel.value = src;

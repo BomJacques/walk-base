@@ -1,6 +1,7 @@
 // 3D walk rig. Joints are in leg lengths: x forward, y up, z to the figure's right (toward the camera in the default side view).
 // The built-in motion is the planar walk from rig.js plus the 3D parts a side view hides: hip twist, hip drop, shoulder counter-rotation,
 // side sway and toe-out. Every moving part is a channel from motion.js, so any of it can be tuned or drawn by hand.
+import { idleChannels } from './idle.js';
 import { BODY, DEFAULTS, foot, sideGait, LEG_LENGTH, groundAt, withWeight, noiseOf } from './rig.js';
 import { makeEvaluator } from './motion.js';
 
@@ -92,7 +93,8 @@ export function pose3(params, motion, u, extra = null) {
   // Posture, held on top of the walk: a lean to the side, the chest out or slouched, the head tilted or turned, and a load carried in one hand.
   const RD = Math.PI / 180; const load = clamp(p.carry || 0, -1, 1); const side0 = (p.sideLean || 0) - 9 * load; const arch = p.chestOut || 0;
   const POST = { 'spine1.roll': side0 * RD * LEAN_SIGN * 0.4, 'spine2.roll': side0 * RD * LEAN_SIGN * 0.6, 'spine2.pitch': -arch * RD * 0.5, 'spine3.pitch': -arch * RD * 0.5, 'neck.pitch': arch * RD * 0.45 + (p.headTilt || 0) * RD * 0.4, 'head.pitch': arch * RD * 0.25 + (p.headTilt || 0) * RD * 0.6, 'head.yaw': (p.headTurn || 0) * RD * TURN_SIGN * 0.7, 'neck.yaw': (p.headTurn || 0) * RD * TURN_SIGN * 0.3, 'neck.roll': -side0 * RD * LEAN_SIGN * 0.5 };
-  const c0 = c; c = (id) => c0(id) + (POST[id] || 0);
+  const idle = p.idle ? idleChannels(p, uw) : null; // Idle: breathing, weight, looking and sway on top
+  const c0 = c; c = (id) => c0(id) + (POST[id] || 0) + (idle?.[id] || 0);
   const P = [c('pelvis.x'), hContact + gY + c('pelvis.y'), c('pelvis.z')];
   const Rp = seg(c('pelvis.yaw'), c('pelvis.pitch'), c('pelvis.roll'));
   const hw = BODY.hipWidth * sc('hipWidth');

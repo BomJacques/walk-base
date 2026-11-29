@@ -23,6 +23,12 @@ export function poseBuild(keys, { kill = [], stay = false } = {}) {
     return out;
   };
 }
+/** The settings of the walk that a movement winds down to nothing when it stops the figure walking. */
+const WALK_PARAMS = ['stepLength', 'footLift', 'bob', 'armSwing', 'elbowSwing', 'sway', 'pelvisYaw', 'shoulderCounter', 'torsoSway', 'heelStrike', 'toeOff', 'swingToe'];
+/** A movement that also winds the walk down as it begins (the steps shorten and the cadence stops), so a figure that was walking does not keep stepping: a sit. It stays stopped, as Walk to stop does. */
+function stopping(build) {
+  return (b, D, k = 1) => ({ ...build(b, D, k), [CADENCE]: at(D, [[0, 1], [0.15, 0.6], [0.3, 0]]), ...Object.fromEntries(WALK_PARAMS.map((n) => [P(n), at(D, [[0, b[n] ?? 0], [0.3, 0]])])) });
+}
 /** Gravity, metres per second squared. */
 export const GRAVITY = 9.81;
 /** The frames a drop from height h takes to fall, at fps: the free fall time, so a higher drop takes longer. */
@@ -80,8 +86,8 @@ export const HUMAN_MOVES = [
   },
   {
     id: 'sit', label: 'Sit down', frames: 64, ends: 'stays seated',
-    help: 'From standing: the hips go back, the body leans forward for balance, the knees bend and the figure settles upright on a seat, hands on the thighs. Use Walk to stop first if it is walking.',
-    build: poseBuild([[0.3, { 'pelvis.x': -0.12, 'pelvis.y': -0.18, 'spine1.pitch': 0.32, 'spine2.pitch': 0.24, 'spine3.pitch': 0.16, 'neck.pitch': -0.2, 'arm.pitch.R': 0.8, 'arm.pitch.L': 0.8, 'elbow.flex.R': 0.3, 'elbow.flex.L': 0.3 }], [0.72, { ...seated, 'spine1.pitch': 0.12, 'spine2.pitch': 0.1, 'spine3.pitch': 0.06, 'pelvis.y': -0.5, 'arm.pitch.R': 0.55, 'arm.pitch.L': 0.55, 'elbow.flex.R': 0.6, 'elbow.flex.L': 0.6 }], [1, seated]], { kill: BASE_ARMS, stay: true }),
+    help: 'The walk winds down, the hips go back, the body leans forward for balance, the knees bend and the figure settles upright on a seat, hands on the thighs.',
+    build: stopping(poseBuild([[0.3, { 'pelvis.x': -0.12, 'pelvis.y': -0.18, 'spine1.pitch': 0.32, 'spine2.pitch': 0.24, 'spine3.pitch': 0.16, 'neck.pitch': -0.2, 'arm.pitch.R': 0.8, 'arm.pitch.L': 0.8, 'elbow.flex.R': 0.3, 'elbow.flex.L': 0.3 }], [0.72, { ...seated, 'spine1.pitch': 0.12, 'spine2.pitch': 0.1, 'spine3.pitch': 0.06, 'pelvis.y': -0.5, 'arm.pitch.R': 0.55, 'arm.pitch.L': 0.55, 'elbow.flex.R': 0.6, 'elbow.flex.L': 0.6 }], [1, seated]], { kill: BASE_ARMS, stay: true })),
   },
   {
     id: 'standup', label: 'Stand up', frames: 56, ends: 'stands',

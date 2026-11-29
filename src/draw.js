@@ -892,6 +892,7 @@ export function phaseFor(params, frame) {
 
 /** The key pose this phase falls on, if any. */
 export function keyAt(params, u, step) {
+  if (params.idle) return null; // idling has no steps, so no key poses
   for (const k of keyPhases(params)) {
     for (const off of [0, 0.5]) {
       const target = (k.u + off) % 1;
@@ -930,7 +931,7 @@ export function drawScene(ctx, params, st, w, h, frame, opts = {}) {
   const motion = perf ? valuesAt(t0).m : (params.motion || {});
   const pz = poseAt(t0);
   const sp = perf ? valuesAt(t0).p : params;
-  const step = dog ? sp.dogStride / 2 : sp.stepLength;
+  const step = Math.max(0.3, dog ? sp.dogStride / 2 : sp.stepLength); // a figure taking no steps (idle) still has ticks on the ground
   const bodyTarget = [perf ? (params.travel === 'across' ? (perf.x[0] + perf.x[perf.T]) / 2 : pz.pelvisX + (dog ? (pz.centreX ?? 0.45) : 0)) : (params.travel === 'across' ? step : pz.pelvisX + (dog ? (pz.centreX ?? 0.45) : 0)), dog ? speciesOf(params).view.y + Math.min(1, params.dogFlight || 0) * (params.dogFlightHeight ?? 0) * 0.85 : 0.9, 0];
   bodyTarget[1] += gyf(bodyTarget[0]);
   // The head view looks at the face: the camera is centred on the head and zoomed in, and still orbits around it.

@@ -13,6 +13,7 @@
 import { DOG_DEFAULTS } from './dogdefaults.js';
 
 export const DEFAULTS = Object.freeze({
+  idleBreath: 0.6, idleBreaths: 1, idleShift: 0.5, idleShifts: 1, idleLook: 0.6, idleLooks: 1, idleLookRange: 0.8, idleSway: 0.4, // what the figure does while Idle is on (idle.js)
   rig: 'human',         // which figure: human | dog
   model: 'mannequin',   // how the human rig is dressed: mannequin | hose | robot | alien (the rubber hose figure shares the walk and the channels)
   ...DOG_DEFAULTS,

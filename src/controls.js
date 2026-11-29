@@ -16,6 +16,14 @@ const RAW_CONTROLS = [
   // Gait
   e('p', 'exposure', 'Gait', 'Timing', 'Exposure', [1, 2, 3], 'Frames each drawing is held. 2 is "on twos".'),
   e('p', 'travel', 'Gait', 'Timing', 'Camera', ['follow', 'across'], 'Follow keeps the figure in place while the ground scrolls. Across lets it cross the frame.'),
+  n('p', 'idleBreath', 'Gait', 'Idle', 'Breathing', '', 0, 1, 0.01, 'How much the chest and shoulders rise with each breath.'),
+  n('p', 'idleBreaths', 'Gait', 'Idle', 'Breaths each loop', '', 0, 6, 1, 'How many breaths in one cycle. The Cycle length (under Timing) sets how long the loop is.'),
+  n('p', 'idleShift', 'Gait', 'Idle', 'Weight shift', '', 0, 1, 0.01, 'The hips move over one foot and then the other.'),
+  n('p', 'idleShifts', 'Gait', 'Idle', 'Shifts each loop', '', 0, 4, 1, 'How many times the weight goes across and back in one cycle.'),
+  n('p', 'idleLook', 'Gait', 'Idle', 'Looking about', '', 0, 1, 0.01, 'The head turns to one side and the other.'),
+  n('p', 'idleLooks', 'Gait', 'Idle', 'Looks each loop', '', 0, 4, 1, 'How many looks to each side in one cycle.'),
+  n('p', 'idleLookRange', 'Gait', 'Idle', 'How far it looks', '', 0.1, 1.4, 0.05, 'How far round the head turns.'),
+  n('p', 'idleSway', 'Gait', 'Idle', 'Sway', '', 0, 1, 0.01, 'A small restless drift of the hips, back and head.'),
   n('p', 'cycleFrames', 'Gait', 'Timing', 'Cycle length', 'frames', 4, 96, 1, 'Frames for two steps. 24 at 24 fps is one step every half second.'),
   n('p', 'fps', 'Gait', 'Timing', 'Frame rate', 'fps', 6, 60, 1, 'Frames per second. Changing it changes the walking speed.'),
   n('p', 'stepLength', 'Gait', 'Stride', 'Step length', 'legs', 0.3, 1.4, 0.01, 'Contact to contact, in leg lengths. Longer steps at the same timing walk faster.'),
@@ -287,6 +295,7 @@ const widen = (c) => {
  * The list above says what each setting is; this says where it is shown.
  */
 export const BODY_LAYOUT = [
+  ['Gait', 'Idle', ['idleBreath', 'idleBreaths', 'idleShift', 'idleShifts', 'idleLook', 'idleLooks', 'idleLookRange', 'idleSway']], // shown only while Idle is on
   ['Gait', 'Timing', ['exposure', 'travel', 'cycleFrames', 'fps']],
   ['Gait', 'Stride', ['stepLength', 'duty', 'legExtend', 'stepWidth', 'toeOut']],
   ['Gait', 'Bounce and weight', ['bob', 'downPhase', 'weight']],
